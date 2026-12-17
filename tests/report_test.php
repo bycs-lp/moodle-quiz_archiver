@@ -34,6 +34,7 @@ require_once($CFG->dirroot . '/mod/quiz/report/archiver/report.php');
 /**
  * Tests for the Report class
  */
+#[\PHPUnit\Framework\Attributes\CoversClass(Report::class)]
 final class report_test extends \advanced_testcase {
     /**
      * Returns the data generator for the quiz_archiver plugin
@@ -1292,6 +1293,62 @@ final class report_test extends \advanced_testcase {
         $this->assertNotEmpty($attempts, 'No attempts found');
         $this->assertNotEmpty($filteredattempts, 'No attempts found for filter');
         $this->assertTrue(count($attempts) > count($filteredattempts), 'Filtering should reduce number of attempts');
+    }
+
+    /**
+     * Tests filtering the attempts of a quiz by groups, also in combination with the attempt filters.
+     *
+     * @return void
+     */
+    public function test_get_filtered_attempts_by_groups(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $rc = $generator->import_reference_course(...$generator::QUIZ_FIXTURES['multiattempt']);
+        $report = new Report($rc->course, $rc->cm, $rc->quiz);
+
+        // Expected attempt ids per user, user with the most attempts first.
+        $attemptsbyuser = [];
+        foreach ($report->get_all_attempts() as $attempt) {
+            $attemptsbyuser[$attempt->userid][] = $attempt->attemptid;
+        }
+        uasort($attemptsbyuser, fn(array $a, array $b): int => count($b) <=> count($a));
+        $this->assertGreaterThanOrEqual(2, count($attemptsbyuser), 'Reference quiz needs attempts of at least two users');
+        [$user1, $user2] = array_keys($attemptsbyuser);
+        $this->assertGreaterThan(1, count($attemptsbyuser[$user1]), 'Reference quiz needs multiple attempts of a user');
+
+        // The restored reference course has no manual enrolment instance to enrol the users with.
+        enrol_get_plugin('manual')->add_default_instance($rc->course);
+        $coregenerator = parent::getDataGenerator();
+        $group1 = $coregenerator->create_group(['courseid' => $rc->course->id]);
+        $group2 = $coregenerator->create_group(['courseid' => $rc->course->id]);
+        $emptygroup = $coregenerator->create_group(['courseid' => $rc->course->id]);
+        foreach ([$user1 => $group1, $user2 => $group2] as $userid => $group) {
+            $this->assertTrue($coregenerator->enrol_user($userid, $rc->course->id));
+            $this->assertTrue($coregenerator->create_group_member(['groupid' => $group->id, 'userid' => $userid]));
+        }
+
+        $getattemptids = fn(array $attempts): array => array_map(fn($a): int => $a->attemptid, $attempts);
+
+        // Single group.
+        $this->assertEqualsCanonicalizing(
+            $attemptsbyuser[$user1],
+            $getattemptids($report->get_filtered_attempts([], [$group1->id]))
+        );
+
+        // Multiple groups.
+        $this->assertEqualsCanonicalizing(
+            array_merge($attemptsbyuser[$user1], $attemptsbyuser[$user2]),
+            $getattemptids($report->get_filtered_attempts([], [$group1->id, $group2->id]))
+        );
+
+        // Group without members.
+        $this->assertEmpty($report->get_filtered_attempts([], [$emptygroup->id]));
+
+        // Group combined with the latest attempt filter.
+        $this->assertEquals(
+            [max($attemptsbyuser[$user1])],
+            $getattemptids($report->get_filtered_attempts([Report::FILTERS[0]], [$group1->id]))
+        );
     }
 
     /**

@@ -168,19 +168,23 @@ class Report {
      * Get filtered attempts for this quiz, excluding previews
      *
      * @param array $filterkeys List of filter keys to filter attempts by.
+     * @param array $groupids If not empty, only attempts of users in at least one of these groups are returned.
      * @return array Array of all attempt IDs together with the userid that were
      * made inside this quiz.
      *
      * @throws \dml_exception
      */
-    public function get_filtered_attempts(array $filterkeys): array {
+    public function get_filtered_attempts(array $filterkeys, array $groupids = []): array {
         // Exit early if we have no filters given.
-        if (empty($filterkeys)) {
+        if (empty($filterkeys) && empty($groupids)) {
             return array_values($this->get_all_attempts());
         }
 
         // Perform the actual filtering, de-duplicating requested filters.
         $filterattempts = [];
+        if (!empty($groupids)) {
+            $filterattempts[] = $this->get_attempts_of_groups($groupids);
+        }
         foreach (array_unique($filterkeys) as $filter) {
             switch ($filter) {
                 case self::FILTERS[0]: // Is "latest".
@@ -200,6 +204,29 @@ class Report {
         }
 
         return array_values($filteridsmerge);
+    }
+
+    /**
+     * Returns all attempts of users that are members of at least one of the
+     * given groups, excluding previews.
+     *
+     * @param array $groupids IDs of the groups to get the attempts for
+     * @return array Array of attempt IDs together with the userid, indexed by attemptid
+     * @throws \dml_exception
+     */
+    public function get_attempts_of_groups(array $groupids): array {
+        global $DB;
+
+        [$insql, $params] = $DB->get_in_or_equal($groupids, SQL_PARAMS_NAMED);
+        $params['quizid'] = $this->quiz->id;
+
+        return $DB->get_records_sql(
+            "SELECT qa.id AS attemptid, qa.userid " .
+            "FROM {quiz_attempts} qa " .
+            "WHERE qa.preview = 0 AND qa.quiz = :quizid " .
+            "AND EXISTS (SELECT 1 FROM {groups_members} gm WHERE gm.userid = qa.userid AND gm.groupid $insql)",
+            $params
+        );
     }
 
     /**

@@ -42,16 +42,20 @@ class archive_quiz_form extends \moodleform {
     protected string $quizname;
     /** @var int Number of attempts to be exported */
     protected int $numattempts;
+    /** @var array Groups the attempts can be filtered by, as group name indexed by group id */
+    protected array $groups;
 
     /**
      * Creates a new archive_quiz_form instance
      *
      * @param string $quizname Name of the quiz to be exported
      * @param int $numattempts Number of attempts to be exported
+     * @param array $groups Groups the attempts can be filtered by, as group name indexed by group id
      */
-    public function __construct(string $quizname, int $numattempts) {
+    public function __construct(string $quizname, int $numattempts, array $groups = []) {
         $this->quizname = $quizname;
         $this->numattempts = $numattempts;
+        $this->groups = $groups;
         parent::__construct();
     }
 
@@ -108,6 +112,19 @@ class archive_quiz_form extends \moodleform {
             );
             $mform->addHelpButton('export_attempts_filter_' . $filter, 'export_attempts_filter_' . $filter, 'quiz_archiver');
             $mform->setDefault('export_attempts_filter_' . $filter, $config->{'job_preset_export_attempts_filter_' . $filter});
+        }
+
+        // Options: Group filter.
+        if (!empty($this->groups)) {
+            $mform->addElement(
+                'autocomplete',
+                'export_attempts_filter_groups',
+                get_string('export_attempts_filter_groups', 'quiz_archiver'),
+                $this->groups,
+                ['multiple' => true, 'noselectionstring' => get_string('allgroups')]
+            );
+            $mform->setType('export_attempts_filter_groups', PARAM_INT);
+            $mform->addHelpButton('export_attempts_filter_groups', 'export_attempts_filter_groups', 'quiz_archiver');
         }
 
         // Options: Sections.
@@ -473,6 +490,11 @@ class archive_quiz_form extends \moodleform {
 
         if (!ArchiveJob::is_valid_attempt_filename_pattern($data['export_attempts_filename_pattern'])) {
             $errors['export_attempts_filename_pattern'] = get_string('error_invalid_attempt_filename_pattern', 'quiz_archiver');
+        }
+
+        // The group filter is optional and only present if the course has groups.
+        if (array_diff($data['export_attempts_filter_groups'] ?? [], array_keys($this->groups))) {
+            $errors['export_attempts_filter_groups'] = get_string('invaliddata', 'error');
         }
 
         return $errors;

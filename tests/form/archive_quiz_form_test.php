@@ -30,6 +30,7 @@ use quiz_archiver\ArchiveJob;
 /**
  * Tests for the archive_quiz_form
  */
+#[\PHPUnit\Framework\Attributes\CoversClass(archive_quiz_form::class)]
 final class archive_quiz_form_test extends \advanced_testcase {
     /**
      * Returns the data generator for the quiz_archiver plugin
@@ -152,6 +153,54 @@ final class archive_quiz_form_test extends \advanced_testcase {
         } else {
             $this->assertNotEmpty($errors, 'Form validation succeeded for invalid input data.');
         }
+    }
+
+    /**
+     * Tests the validation of the selected groups.
+     *
+     * @param array $groups Groups offered by the form, as group name indexed by group id
+     * @param array|null $selectedgroupids Submitted group ids, null if the field was not submitted
+     * @param bool $isvalid Whether the form data is expected to be valid
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('form_validation_groups_provider')]
+    public function test_form_validation_groups(array $groups, ?array $selectedgroupids, bool $isvalid): void {
+        $this->resetAfterTest();
+        $mocks = $this->getDataGenerator()->create_mock_quiz();
+
+        $formdata = [
+            'archive_filename_pattern' => 'archive-${courseshortname}',
+            'export_attempts_foldername_pattern' => '${username}/${attemptid}',
+            'export_attempts_filename_pattern' => 'attempt-${attemptid}',
+        ];
+        if ($selectedgroupids !== null) {
+            $formdata['export_attempts_filter_groups'] = $selectedgroupids;
+        }
+
+        $form = new archive_quiz_form($mocks->quiz->name, count($mocks->attempts), $groups);
+        $errors = $form->validation($formdata, []);
+        if ($isvalid) {
+            $this->assertArrayNotHasKey('export_attempts_filter_groups', $errors);
+        } else {
+            $this->assertArrayHasKey('export_attempts_filter_groups', $errors);
+        }
+    }
+
+    /**
+     * Data provider for test_form_validation_groups.
+     *
+     * @return array Datasets with offered groups, selected group ids and expected validity
+     */
+    public static function form_validation_groups_provider(): array {
+        $groups = [11 => 'Group A', 12 => 'Group B'];
+        return [
+            'no_groups_in_course' => ['groups' => [], 'selectedgroupids' => null, 'isvalid' => true],
+            'no_group_selected' => ['groups' => $groups, 'selectedgroupids' => [], 'isvalid' => true],
+            'single_group_selected' => ['groups' => $groups, 'selectedgroupids' => [12], 'isvalid' => true],
+            'multiple_groups_selected' => ['groups' => $groups, 'selectedgroupids' => [11, 12], 'isvalid' => true],
+            'unknown_group_selected' => ['groups' => $groups, 'selectedgroupids' => [11, 99], 'isvalid' => false],
+            'group_selected_without_groups' => ['groups' => [], 'selectedgroupids' => [11], 'isvalid' => false],
+        ];
     }
 
     /**

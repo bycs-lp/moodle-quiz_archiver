@@ -161,7 +161,8 @@ class quiz_archiver_report extends report_base {
         // Quiz archive form. Logic is handled in handle_posted_forms() above.
         $archivequizform = new archive_quiz_form(
             $this->quiz->name,
-            count($this->report->get_all_attempts())
+            count($this->report->get_all_attempts()),
+            $this->get_allowed_groups()
         );
 
         // Job overview table.
@@ -188,6 +189,8 @@ class quiz_archiver_report extends report_base {
      * @param bool $exportmetadata Metadata file of quiz attempts will be included if true
      * @param array $reportsections Sections to export during attempt report generation
      * @param array $attemptfilters Filters to apply to attempt collection
+     * @param array $groups If not empty, only attempts of members of these groups are archived.
+     * Group names indexed by group id.
      * @param bool $reportkeephtmlfiles If true, HTML files are kept alongside PDFs
      * within the created archive
      * @param string $paperformat Paper format to use for attempt report generation
@@ -212,6 +215,7 @@ class quiz_archiver_report extends report_base {
         bool $exportmetadata,
         array $reportsections,
         array $attemptfilters,
+        array $groups,
         bool $reportkeephtmlfiles,
         string $paperformat,
         bool $correctionmargin,
@@ -245,7 +249,7 @@ class quiz_archiver_report extends report_base {
         );
 
         // Get attempt metadata.
-        $attempts = $this->report->get_filtered_attempts($attemptfilters);
+        $attempts = $this->report->get_filtered_attempts($attemptfilters, array_keys($groups));
         if (count($attempts) == 0) {
             throw new \RuntimeException(get_string('error_no_attempts_left_after_filtering', 'quiz_archiver'));
         }
@@ -282,6 +286,9 @@ class quiz_archiver_report extends report_base {
         // Generate job settings array.
         $jobsettings = [];
         $jobsettings['num_attempts'] = count($attempts);
+        if (!empty($groups)) {
+            $jobsettings['export_attempts_filter_groups'] = implode(', ', $groups);
+        }
         foreach ($reportsections as $name => $value) {
             $jobsettings["export_report_section_$name"] = $value;
         }
@@ -497,9 +504,11 @@ class quiz_archiver_report extends report_base {
 
         // Archive quiz form.
         if (self::quiz_can_be_archived($this->quiz->id)) {
+            $allowedgroups = $this->get_allowed_groups();
             $archivequizform = new archive_quiz_form(
                 $this->quiz->name,
-                count($this->report->get_all_attempts())
+                count($this->report->get_all_attempts()),
+                $allowedgroups
             );
 
             if ($archivequizform->is_submitted()) {
@@ -514,6 +523,8 @@ class quiz_archiver_report extends report_base {
                         $formdata->export_attempts_metadata,
                         Report::build_report_sections_from_formdata($formdata),
                         Report::build_attempts_filters_from_formdata($formdata),
+                        // The group filter is only part of the form if the course has groups.
+                        array_intersect_key($allowedgroups, array_flip($formdata->export_attempts_filter_groups ?? [])),
                         $formdata->export_attempts_keep_html_files,
                         $formdata->export_attempts_paper_format,
                         $formdata->export_attempts_correction_margin,
@@ -620,6 +631,18 @@ class quiz_archiver_report extends report_base {
                     'quiz_archiver'
                 ),
             ]
+        );
+    }
+
+    /**
+     * Returns the groups of this quiz the current user is allowed to filter the archived attempts by.
+     *
+     * @return array Formatted group names indexed by group id
+     */
+    protected function get_allowed_groups(): array {
+        return array_map(
+            fn(stdClass $group): string => format_string($group->name, true, ['context' => $this->context]),
+            groups_get_activity_allowed_groups($this->cm)
         );
     }
 
